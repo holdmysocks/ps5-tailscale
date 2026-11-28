@@ -8,10 +8,12 @@
 //	go run ./cmd/signrelease restore -in FILE        bring a backup onto this machine
 //
 // The key lives outside the repository, by default in .ps5-tailscale in the
-// user's home directory; PS5TS_SIGNING_KEY names another file. It is kept
-// unencrypted there so that releases can be made without typing anything.
-// A backup is encrypted with a passphrase and is meant for somewhere else: a
-// NAS, a USB stick, a password manager.
+// user's home directory; TS_SIGNING_KEY names another file, and the old
+// PS5TS_SIGNING_KEY name still works. A PS4 release uses its own key, for
+// example ~/.ps4-tailscale/release-signing.key, selected with TS_SIGNING_KEY.
+// It is kept unencrypted there so that releases can be made without typing
+// anything. A backup is encrypted with a passphrase and is meant for
+// somewhere else: a NAS, a USB stick, a password manager.
 package main
 
 import (
@@ -74,8 +76,13 @@ func usage() {
 	os.Exit(2)
 }
 
-// keyPath is where the signing key is kept on this machine.
+// keyPath is where the signing key is kept on this machine. TS_SIGNING_KEY
+// picks a specific key, which is how one machine keeps the PS5 and PS4 keys
+// apart. PS5TS_SIGNING_KEY remains as the old name for the PS5 key.
 func keyPath() (string, error) {
+	if p := os.Getenv("TS_SIGNING_KEY"); p != "" {
+		return p, nil
+	}
 	if p := os.Getenv("PS5TS_SIGNING_KEY"); p != "" {
 		return p, nil
 	}

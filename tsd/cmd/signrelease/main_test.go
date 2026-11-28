@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestKeyPathEnv(t *testing.T) {
+	t.Setenv("TS_SIGNING_KEY", "/tmp/ps4-key")
+	t.Setenv("PS5TS_SIGNING_KEY", "/tmp/ps5-key")
+	got, err := keyPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/tmp/ps4-key" {
+		t.Errorf("TS_SIGNING_KEY: got %q", got)
+	}
+
+	t.Setenv("TS_SIGNING_KEY", "")
+	got, err = keyPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/tmp/ps5-key" {
+		t.Errorf("PS5TS_SIGNING_KEY fallback: got %q", got)
+	}
+}
+
 func TestBackupRoundTrip(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
