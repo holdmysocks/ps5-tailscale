@@ -9,8 +9,7 @@
 
 #include <sys/stat.h>
 
-#include <ps5/kernel.h>
-
+#include "platform.h"
 #include "report.h"
 
 #define DATA_DIR "/data/tailscale"
@@ -60,8 +59,8 @@ report_begin(void) {
   char line[128];
   unsigned fw = kernel_get_fw_version();
 
-  snprintf(line, sizeof(line), "launcher: starting, firmware %x.%02x, pid %d", fw >> 24, (fw >> 16) & 0xff,
-           (int)getpid());
+  snprintf(line, sizeof(line), "launcher: starting, %s firmware %x.%02x, pid %d", PLATFORM_NAME, fw >> 24,
+           (fw >> 16) & 0xff, (int)getpid());
   log_line(line);
 }
 

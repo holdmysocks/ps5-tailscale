@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -19,6 +20,13 @@ import (
 
 //go:embed status.html
 var statusHTML []byte
+
+// renderStatusHTML fills in the console name in the page's display text. The
+// API header stays X-PS5-Tailscale in both builds: it is a wire-compatible
+// marker that lets a new instance recognise and stop an older one.
+func renderStatusHTML() []byte {
+	return bytes.ReplaceAll(statusHTML, []byte("{{PLATFORM}}"), []byte(platformName))
+}
 
 // faviconPNG is the logo from the home screen icon (appicon/icon0.png)
 // without its text, 128x128, for the browser tab.
@@ -41,6 +49,7 @@ type sunshineInfo struct {
 
 type statusInfo struct {
 	Version  string     `json:"version"`
+	Product  string     `json:"product"`
 	State    string     `json:"state"`
 	AuthURL  string     `json:"authURL,omitempty"`
 	Error    string     `json:"error,omitempty"`
@@ -95,7 +104,7 @@ func (d *daemon) webHandler() http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Write(statusHTML)
+		w.Write(renderStatusHTML())
 	})
 	favicon := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
@@ -105,7 +114,7 @@ func (d *daemon) webHandler() http.Handler {
 	mux.HandleFunc("GET /favicon.png", favicon)
 	mux.HandleFunc("GET /favicon.ico", favicon) // what browsers ask for unprompted
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "ps5-tailscale "+version+"\n")
+		io.WriteString(w, platformProductName+" "+version+"\n")
 	})
 	mux.HandleFunc("POST /api/auth", d.guard(d.handleAuth))
 	mux.HandleFunc("POST /api/lock", d.guard(d.handleLock))
@@ -199,6 +208,7 @@ func (d *daemon) handleStatus(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	info := statusInfo{
 		Version:       version,
+		Product:       platformProductName,
 		State:         d.state,
 		AuthURL:       d.authURL,
 		Error:         d.lastErr,
@@ -395,10 +405,13 @@ func (d *daemon) stop() {
 // user keeps it.
 func (d *daemon) handleUninstall(w http.ResponseWriter, r *http.Request) {
 	d.logf("uninstall requested from the status page")
-	iconNote := "The home screen icon was removed."
-	if err := removeHomeIcon(); err != nil {
-		d.logf("uninstall: home screen icon: %v", err)
-		iconNote = "The home screen icon could not be removed (" + err.Error() + "); delete it from the home screen."
+	iconNote := ""
+	if platformSupportsHomeIcon {
+		iconNote = "The home screen icon was removed."
+		if err := removeHomeIcon(); err != nil {
+			d.logf("uninstall: home screen icon: %v", err)
+			iconNote = "The home screen icon could not be removed (" + err.Error() + "); delete it from the home screen."
+		}
 	}
 	if d.lc != nil {
 		if err := d.lc.Logout(r.Context()); err != nil {
@@ -408,10 +421,26 @@ func (d *daemon) handleUninstall(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.removeDataOnExit = true
 	d.mu.Unlock()
-	notify("Tailscale was removed from this PS5.")
-	io.WriteString(w, "Tailscale was removed from this PS5. "+iconNote+"\n")
+	notify("Tailscale was removed from this %s.", platformName)
+	msg := "Tailscale was removed from this " + platformName + "."
+	if iconNote != "" {
+		msg += " " + iconNote
+	}
+	io.WriteString(w, msg+"\n")
 	d.stop()
 }
+
+// isTailscalePing recognises both the old PS5 wire name and the platform
+// name, so a new build can stop an instance started by an older one.
+func isTailscalePing(body string) bool {
+	return strings.HasPrefix(body, "ps5-tailscale ") ||
+		strings.HasPrefix(body, platformProductName+" ")
+}
+
+// stopInstancePoll is how long stopRunningInstance waits between checks that
+// the old status page has released its port. A variable so a test can shorten
+// the 10-second wait.
+var stopInstancePoll = 250 * time.Millisecond
 
 // stopRunningInstance asks an instance that is already serving the status
 // page to exit and waits for the port to become free. It reports whether
@@ -431,7 +460,7 @@ func stopRunningInstance(webAddr string) bool {
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 100))
 	resp.Body.Close()
-	if !strings.HasPrefix(string(body), "ps5-tailscale") {
+	if !isTailscalePing(string(body)) {
 		return false
 	}
 
@@ -446,9 +475,11 @@ func stopRunningInstance(webAddr string) bool {
 			return true
 		}
 		c.Close()
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(stopInstancePoll)
 	}
-	return true
+	// The port is still open: the old page accepted the request but the
+	// process did not finish. Let the pid-file fallback handle it.
+	return false
 }
 
 // handleUpdate starts installing the newest release.

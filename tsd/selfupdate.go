@@ -22,15 +22,9 @@ import (
 //
 // Nothing here runs by itself: an update is only ever installed when someone
 // presses the button. The payload is downloaded from the release, checked
-// against the release's signature with the key built in below, and handed to
-// the ELF loader on this console, which is the same as sending the payload by
-// hand: the new copy stops this one and takes over.
-
-// updatePublicKey is the public half of the release signing key (base64
-// Ed25519). Only releases signed with the private half can be installed from
-// the status page. A fork that makes its own releases needs its own key
-// (tsd/cmd/signrelease); test builds set another one with -ldflags -X.
-var updatePublicKey = "HUcHCXGe3vNEeyt4frmoKZUqYDamdA1dzsr+Hsybda0="
+// against the release's signature with the key built in for this platform,
+// and handed to the ELF loader on this console, which is the same as sending
+// the payload by hand: the new copy stops this one and takes over.
 
 const (
 	maxPayload    = 128 << 20
@@ -62,13 +56,18 @@ func canInstall(rel releaseInfo) bool {
 
 // payloadAssetName is what the payload of a release is called: the version is
 // part of the name, so that a downloaded file says what it is.
-func payloadAssetName(ver string) string { return "tailscale-" + ver + ".elf" }
+func payloadAssetName(ver string) string { return platformUpdateAssetName(ver) }
 
-// releaseAssets finds a release's payload and its signature. Releases up to
-// 0.6.0 called the payload plain "tailscale.elf"; that name is still
-// understood.
+// releaseAssets finds a release's payload and its signature. The platform
+// name is always tried first. Releases up to 0.6.0 called the PS5 payload
+// plain "tailscale.elf"; only the PS5 build still understands that name, so
+// a PS4 console can never install the PS5 asset.
 func releaseAssets(rel releaseInfo) (name, payloadURL, sigURL string, ok bool) {
-	for _, name := range []string{payloadAssetName(rel.Version), "tailscale.elf"} {
+	names := []string{payloadAssetName(rel.Version)}
+	if platformAcceptsPlainAssetName {
+		names = append(names, "tailscale.elf")
+	}
+	for _, name := range names {
 		if p, s := rel.Assets[name], rel.Assets[name+relsig.FileSuffix]; p != "" && s != "" {
 			return name, p, s, true
 		}
@@ -103,9 +102,9 @@ func (d *daemon) startUpdate() error {
 }
 
 func (d *daemon) runUpdate(rel releaseInfo) error {
-	pub, err := relsig.ParsePublicKey(updatePublicKey)
+	pub, err := relsig.ParsePublicKey(platformUpdatePublicKey)
 	if err != nil {
-		return errors.New("this build has no release key")
+		return errors.New("this build has no release key for this console")
 	}
 	d.logf("update: downloading %s", rel.Version)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -196,7 +195,7 @@ func httpGet(ctx context.Context, url string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "ps5-tailscale/"+version)
+	req.Header.Set("User-Agent", platformProductName+"/"+version)
 	req.Header.Set("Accept", "application/octet-stream")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -18,7 +18,7 @@ index 8f0b08d..9d3ac79 100644
  
  type ucontext struct {
  	uc_sigmask  sigset
-+	ps5_pad     [48]byte // PS5: the kernel has extra fields before the machine context
++	pad         [consoleUcontextPad]byte // 48 on both consoles
  	uc_mcontext mcontext
  	uc_link     *ucontext
  	uc_stack    stackt
@@ -883,13 +883,21 @@ diff --git a/src/internal/routebsd/interface_freebsd.go b/src/internal/routebsd/
 index 7e10554..71f00ec 100644
 --- a/src/internal/routebsd/interface_freebsd.go
 +++ b/src/internal/routebsd/interface_freebsd.go
-@@ -20,6 +20,11 @@ func (w *wireFormat) parseInterfaceMessage(b []byte) (Message, error) {
+@@ -20,6 +20,19 @@ func (w *wireFormat) parseInterfaceMessage(b []byte) (Message, error) {
  	if attrs&syscall.RTA_IFP == 0 {
  		return nil, nil
  	}
-+	// PS5: Sony's if_data is larger than FreeBSD's, so the link address is
-+	// not at the usual offset. if_data records its own length; use it.
-+	if dl := int(nativeEndian.Uint16(b[extOff+6 : extOff+8])); dl != 0 && extOff+dl+8 <= l {
++	if extOff+8 > l {
++		return nil, errInvalidMessage
++	}
++	// Sony's if_data is larger than FreeBSD's, so the link address is not at
++	// the usual offset. PS5 stores its length as a 16-bit field at +6; the
++	// PS4 SDK's FreeBSD 9 headers use the byte ifi_datalen at +7.
++	dl := int(nativeEndian.Uint16(b[extOff+6 : extOff+8]))
++	if dl > l {
++		dl = int(b[extOff+7])
++	}
++	if dl != 0 && extOff+dl+8 <= l {
 +		bodyOff = extOff + dl
 +	}
  	m := &InterfaceMessage{
@@ -924,3 +932,26 @@ index 8b52e92..fc91280 100644
  	n := uintptr(0)
  	// get length
  	_, _, err := syscall.Syscall6(syscall.SYS___SYSCTL, uintptr(unsafe.Pointer(&executableMIB[0])), 4, 0, uintptr(unsafe.Pointer(&n)), 0, 0)
+diff --git a/src/runtime/defs_ps4.go b/src/runtime/defs_ps4.go
+new file mode 100644
+--- /dev/null
++++ b/src/runtime/defs_ps4.go
+@@ -0,0 +1,7 @@
++//go:build ps4
++
++package runtime
++
++// The tested PS4 firmware has the same 0x30-byte gap before uc_mcontext
++// that the PS5 kernel has.
++const consoleUcontextPad = 48
+diff --git a/src/runtime/defs_ps5.go b/src/runtime/defs_ps5.go
+new file mode 100644
+--- /dev/null
++++ b/src/runtime/defs_ps5.go
+@@ -0,0 +1,7 @@
++//go:build !ps4
++
++package runtime
++
++// The PS5 kernel inserts 0x30 bytes between uc_sigmask and uc_mcontext.
++const consoleUcontextPad = 48

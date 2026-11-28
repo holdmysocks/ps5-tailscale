@@ -65,7 +65,7 @@ func fetchLatestRelease(ctx context.Context, url string) (releaseInfo, error) {
 	if err != nil {
 		return releaseInfo{}, err
 	}
-	req.Header.Set("User-Agent", "ps5-tailscale/"+version)
+	req.Header.Set("User-Agent", platformProductName+"/"+version)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -106,6 +106,17 @@ func (d *daemon) watchForUpdates(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-d.updateNow:
+			// The setting was changed: check now, or clear a known
+			// release when checks were just turned off.
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(0)
+			continue
 		case <-timer.C:
 		}
 		timer.Reset(12 * time.Hour)
@@ -150,6 +161,6 @@ func (d *daemon) notifyUpdate(latest string) {
 	if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) == latest {
 		return
 	}
-	notify("Tailscale for PS5 %s is available (this is %s).\nSee %s", latest, version, d.webURL())
+	notify("Tailscale for %s %s is available (this is %s).\nSee %s", platformName, latest, version, d.webURL())
 	os.WriteFile(path, []byte(latest+"\n"), 0o644)
 }

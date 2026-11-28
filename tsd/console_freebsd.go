@@ -54,11 +54,12 @@ func redirectStdio(f *os.File) {
 	syscall.Dup2(int(f.Fd()), 2)
 }
 
-// notify shows a pop-up on the PS5 screen.
+// notify shows a pop-up on the console screen.
 //
 // It does what libkernel's sceKernelSendNotificationRequest does: write a
 // fixed-size request to the notification device. The request is 0xC30 bytes
-// with the UTF-8 message at offset 0x2D.
+// with the UTF-8 message at offset 0x2D. On a console that does not expose
+// the device the open fails quietly; the status page still works.
 func notify(format string, args ...any) {
 	const (
 		requestSize   = 0xC30

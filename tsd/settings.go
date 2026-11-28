@@ -292,6 +292,12 @@ func (d *daemon) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 	d.writePriorityFile()
 	d.access.clear()
 	// UDP ports and blocked ports are read from the config where they are used.
+	if old.CheckUpdates != cfg.CheckUpdates && d.updateNow != nil {
+		select {
+		case d.updateNow <- struct{}{}:
+		default:
+		}
+	}
 
 	restart := []string{}
 	if cfg.WebAddr != old.WebAddr {

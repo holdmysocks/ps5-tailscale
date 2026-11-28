@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tailscale on PS5</title>
+<title>Tailscale on {{PLATFORM}}</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
   :root {
@@ -109,7 +109,7 @@
 </head>
 <body>
 <main>
-  <h1>Tailscale on PS5</h1>
+  <h1>Tailscale on {{PLATFORM}}</h1>
   <p class="sub" id="version"></p>
 
   <section class="panel banner hidden" id="updatepanel">
@@ -146,20 +146,20 @@
     <details id="aboutbox">
       <summary><span class="heading">What this does, and what it does not</span></summary>
       <ul class="about">
-        <li><strong>Your other devices can reach this PS5</strong> at its Tailscale address, from anywhere: FTP, the
+        <li><strong>Your other devices can reach this {{PLATFORM}}</strong> at its Tailscale address, from anywhere: FTP, the
           payload loader, Remote Play, anything that listens on the console.</li>
-        <li><strong>The PS5 can reach a device on your tailnet</strong> through an address on the console itself. Set
-          that up under "Reach a device from this PS5"; game streaming has its own panel.</li>
-        <li><strong>It is not a full VPN.</strong> Games, PSN and the PS5's browser keep using your normal internet
+        <li><strong>The {{PLATFORM}} can reach a device on your tailnet</strong> through an address on the console itself. Set
+          that up under "Reach a device from this {{PLATFORM}}"; game streaming has its own panel.</li>
+        <li><strong>It is not a full VPN.</strong> Games, PSN and the {{PLATFORM}}'s browser keep using your normal internet
           connection, the console's public IP address does not change, and the console cannot use an exit node. The
-          PS5 has no way to route its own traffic through Tailscale.</li>
+          {{PLATFORM}} has no way to route its own traffic through Tailscale.</li>
       </ul>
     </details>
   </section>
 
   <section class="panel login hidden" id="login">
     <h2>Log in</h2>
-    <p>Scan this with your phone, or open the link on any device, to add this PS5 to your tailnet.</p>
+    <p>Scan this with your phone, or open the link on any device, to add this {{PLATFORM}} to your tailnet.</p>
     <img id="qr" alt="QR code for the login link">
     <a class="url" id="authurl" target="_blank" rel="noopener"></a>
   </section>
@@ -193,16 +193,16 @@
   </section>
 
   <section class="panel hidden" id="reachpanel">
-    <h2>Reach a device from this PS5</h2>
-    <p class="note">Apps and the browser on the PS5 cannot open tailnet addresses. Add the device and the port you
-      need, and on the PS5 use the address shown for it instead.</p>
+    <h2>Reach a device from this {{PLATFORM}}</h2>
+    <p class="note">Apps and the browser on the {{PLATFORM}} cannot open tailnet addresses. Add the device and the port you
+      need, and on the {{PLATFORM}} use the address shown for it instead.</p>
     <div id="fwdrows"></div>
     <div class="actions">
       <button id="btn-addfwd" class="small">Add a device</button>
       <button id="btn-fwds">Save</button>
     </div>
     <p class="hint">Example: a media server on port 8096 of <i>my-nas</i> becomes <code>127.0.0.1:8096</code> on the
-      PS5. Pages that insist on their own name, and HTTPS sites, may not work this way. Game streaming has its own
+      {{PLATFORM}}. Pages that insist on their own name, and HTTPS sites, may not work this way. Game streaming has its own
       panel below.</p>
     <p class="okmsg hidden" id="fwdok"></p>
     <p class="msg hidden" id="fwdmsg"></p>
@@ -210,8 +210,8 @@
 
   <section class="panel hidden" id="streampanel">
     <h2>Game streaming (Moonlight to Sunshine)</h2>
-    <p class="note">Apps on the PS5 cannot reach tailnet addresses directly. List the devices that run Sunshine and
-      their streaming ports are made available on this console. In your Moonlight client on the PS5 (for example
+    <p class="note">Apps on the {{PLATFORM}} cannot reach tailnet addresses directly. List the devices that run Sunshine and
+      their streaming ports are made available on this console. In your Moonlight client on the {{PLATFORM}} (for example
       ProsperoLight), add the address shown for each host.</p>
     <div id="hostrows"></div>
     <datalist id="peernames"></datalist>
@@ -271,7 +271,7 @@
         </label>
         <label class="field">HTTP proxy address
           <input type="text" id="set-proxy" autocomplete="off" placeholder="Off">
-          <span class="hint">Empty is off. Example: <code>127.0.0.1:8118</code>. Do not set it as the PS5's system proxy.</span>
+          <span class="hint">Empty is off. Example: <code>127.0.0.1:8118</code>. Do not set it as the {{PLATFORM}}'s system proxy.</span>
         </label>
         <label class="field">Priority
           <select id="set-priority">
@@ -549,7 +549,7 @@ function renderPeers() {
   $('peernone').classList.toggle('hidden', shown.length > 0);
 }
 
-// "Reach a device from this PS5": forwards from a port on the console to a
+// "Reach a device from this {{PLATFORM}}": forwards from a port on the console to a
 // device on the tailnet. A row keeps the local address it was saved with; a
 // new row gets one when it is saved.
 let fwdsDirty = false;
@@ -577,14 +577,14 @@ function fwdRow(rule) {
   const use = document.createElement('div');
   use.className = 'use';
   if (rule) {
-    use.append('On the PS5 use ', copyable(rule.listen));
+    use.append('On the {{PLATFORM}} use ', copyable(rule.listen));
     // Only TCP can be tested: UDP has no "it answered".
     if (rule.proto === 'tcp') use.append(' · ', testLink(() => rule.target, 'Check whether the device answers on that port'));
-  } else use.textContent = 'The address to use on the PS5 appears here after saving.';
+  } else use.textContent = 'The address to use on the {{PLATFORM}} appears here after saving.';
   // Changing what a row points at keeps its address; changing the port or
   // protocol gives it a new one, so it stays easy to recognise.
   h.oninput = () => { fwdsDirty = true; };
-  p.oninput = proto.onchange = () => { fwdsDirty = true; wrap.dataset.listen = ''; use.textContent = 'The address to use on the PS5 appears here after saving.'; };
+  p.oninput = proto.onchange = () => { fwdsDirty = true; wrap.dataset.listen = ''; use.textContent = 'The address to use on the {{PLATFORM}} appears here after saving.'; };
   div.append(h, p, proto, x);
   wrap.append(div, use);
   return wrap;
@@ -614,7 +614,7 @@ async function refresh() {
   const [label, cls] = labels[s.state] || [s.state, 'warn'];
   $('state').textContent = label;
   $('dot').className = 'dot ' + cls;
-  $('version').textContent = 'ps5-tailscale ' + s.version;
+  $('version').textContent = (s.product || 'ps5-tailscale') + ' ' + s.version;
 
   const upd = s.update || {};
   const busy = ['downloading', 'verifying', 'installing'].includes(upd.state);
@@ -784,7 +784,7 @@ let updateRefused = '';   // why the daemon would not start an update
 let autoloadWarning = '';
 $('btn-update').onclick = async () => {
   const v = $('btn-update').textContent.replace('Install ', '');
-  if (!confirm('Download and install version ' + v + '?\n\nTailscale on this PS5 restarts, which interrupts a stream or Remote Play session that runs through it.\n\n' + autoloadWarning)) return;
+  if (!confirm('Download and install version ' + v + '?\n\nTailscale on this {{PLATFORM}} restarts, which interrupts a stream or Remote Play session that runs through it.\n\n' + autoloadWarning)) return;
   updateRefused = '';
   try {
     const r = await api('/api/update', {method: 'POST'});
@@ -796,11 +796,11 @@ $('btn-update').onclick = async () => {
 };
 
 $('btn-login').onclick = () => act('/api/login');
-$('btn-logout').onclick = () => act('/api/logout', 'Log this PS5 out of your tailnet?');
-$('btn-quit').onclick = () => act('/api/quit', 'Stop Tailscale on this PS5? Send the payload again to start it.');
+$('btn-logout').onclick = () => act('/api/logout', 'Log this {{PLATFORM}} out of your tailnet?');
+$('btn-quit').onclick = () => act('/api/quit', 'Stop Tailscale on this {{PLATFORM}}? Send the payload again to start it.');
 $('btn-uninstall').onclick = async () => {
   const text = await act('/api/uninstall',
-    'Remove Tailscale from this PS5?\n\nThis removes the home screen icon, logs the console out of your tailnet, deletes its settings and logs, and stops Tailscale.');
+    'Remove Tailscale from this {{PLATFORM}}?\n\nThis removes the home screen icon (if present), logs the console out of your tailnet, deletes its settings and logs, and stops Tailscale.');
   if (text) show('actionok', text);
 };
 $('btn-lock').onclick = async () => { await act('/api/lock'); showLocked(true); };
@@ -848,7 +848,7 @@ $('btn-fwds').onclick = async () => {
       if (resp.status !== 409 || n < 0 || attempt >= 30) throw new Error(text || resp.statusText);
       rules[n].listen = '127.0.0.1:' + localPortFor(parseInt(rules[n].listen.split(':').pop(), 10) + 1, rules[n].proto, taken);
     }
-    show('fwdok', rules.length ? 'Saved. Use the addresses shown on the PS5.' : 'Saved.');
+    show('fwdok', rules.length ? 'Saved. Use the addresses shown on the {{PLATFORM}}.' : 'Saved.');
   } catch (e) {
     if (e.message !== 'locked') show('fwdmsg', e.message);
   }

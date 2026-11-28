@@ -1,25 +1,23 @@
-/* PS5 payload entry point: prepare the process, then hand control to the
- * embedded Go program. Build with -DGO_IMAGE="path/to/program.bin". */
+/* Console payload entry point: prepare the process, then hand control to the
+ * embedded Go program. Build with -DGO_IMAGE="path/to/program.bin" and
+ * -DPLATFORM_PS4 for a PS4 payload. */
 
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-#include <sys/mman.h>
-
-#include <ps5/kernel.h>
-
 #include "goload.h"
 #include "homeicon.h"
+#include "platform.h"
 #include "report.h"
 
 #ifndef GO_IMAGE
 #error "GO_IMAGE must name the Go binary to embed"
 #endif
 
-/* How many OS threads may run Go code at once. The console has 16 logical
- * cores, but this is a background service and games need them more. */
+/* How many OS threads may run Go code at once. Both consoles have more cores
+ * than this, but this is a background service and games need them more. */
 #ifndef GO_MAXPROCS
 #define GO_MAXPROCS "4"
 #endif
@@ -29,8 +27,6 @@
 #ifndef PROCESS_NAME
 #define PROCESS_NAME "tailscale.elf"
 #endif
-
-int sceKernelSetProcessName(const char *name);
 
 extern const uint8_t go_image[];
 extern const uint8_t go_image_end[];
@@ -49,23 +45,24 @@ __asm__(".section .rodata\n"
 #define RTP_SET 1
 #define RTP_PRIO_REALTIME 2 /* round-robin */
 #define RTP_PRIO_NORMAL 3   /* time-sharing */
-#define PS5_PRIO_DEFAULT 700
-#define PS5_PRIO_LOWEST 767
+#define RTP_PRIO_FIFO 10    /* FIFO, what a payload starts as on PS5 */
+#define CONSOLE_PRIO_DEFAULT 700
+#define CONSOLE_PRIO_LOWEST 767
 
 struct rtprio {
   unsigned short type;
   unsigned short prio;
 };
 
-static long
+static long __attribute__((noinline))
 raw_syscall3(long n, long a, long b, long c) {
   unsigned char failed;
   __asm__ volatile("syscall; setc %1" : "+a"(n), "=q"(failed) : "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
   return failed ? -n : n;
 }
 
-/* Payload threads start as FIFO threads at the PS5's default priority (class
- * 10, priority 700; lower numbers run first, 767 is the lowest). A FIFO
+/* Payload threads start as FIFO threads at the console's default priority
+ * (class 10, priority 700; lower numbers run first, 767 is the lowest). A FIFO
  * thread that never blocks is never descheduled, so a busy loop on every core
  * freezes the whole console.
  *
@@ -94,20 +91,56 @@ high_priority_requested(void) {
 
 static int
 leave_realtime_class(void) {
+#if defined(PLATFORM_PS4)
+  /* The tested PS4 firmware rejects the time-sharing class a PS5 payload can
+   * use. Round-robin at the lowest priority is accepted; FIFO at 767 is the
+   * last resort, still below the system's own 700-priority threads. */
   static const struct rtprio choices[] = {
-      {RTP_PRIO_REALTIME, PS5_PRIO_DEFAULT}, /* only with the "high" setting */
-      {RTP_PRIO_NORMAL, PS5_PRIO_LOWEST},
-      {RTP_PRIO_REALTIME, PS5_PRIO_LOWEST},
+      {RTP_PRIO_REALTIME, CONSOLE_PRIO_DEFAULT}, /* only with the "high" setting */
+      {RTP_PRIO_REALTIME, CONSOLE_PRIO_LOWEST},
+      {RTP_PRIO_FIFO, CONSOLE_PRIO_LOWEST},
   };
+#else
+  static const struct rtprio choices[] = {
+      {RTP_PRIO_REALTIME, CONSOLE_PRIO_DEFAULT}, /* only with the "high" setting */
+      {RTP_PRIO_NORMAL, CONSOLE_PRIO_LOWEST},
+      {RTP_PRIO_REALTIME, CONSOLE_PRIO_LOWEST},
+  };
+#endif
   struct rtprio before = {0}, after = {0};
+  struct rtprio safe = {0};
   int ok = 0;
 
   raw_syscall3(SYS_rtprio_thread, RTP_LOOKUP, 0, (long)&before);
-  for (size_t i = high_priority_requested() ? 0 : 1; i < sizeof(choices) / sizeof(choices[0]) && !ok; i++) {
-    struct rtprio want = choices[i];
-    raw_syscall3(SYS_rtprio_thread, RTP_SET, 0, (long)&want);
-    raw_syscall3(SYS_rtprio_thread, RTP_LOOKUP, 0, (long)&after);
-    ok = after.type == choices[i].type && after.prio == choices[i].prio;
+  for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+    for (size_t i = high_priority_requested() ? 0 : 1; i < sizeof(choices) / sizeof(choices[0]) && !ok; i++) {
+      struct rtprio want = choices[i];
+      long setret = raw_syscall3(SYS_rtprio_thread, RTP_SET, 0, (long)&want);
+      long lookret = raw_syscall3(SYS_rtprio_thread, RTP_LOOKUP, 0, (long)&after);
+#ifdef GOLOAD_DEBUG
+      fprintf(stderr, "launcher: try %d %zu/%zu set=%ld lookup=%ld now %u/%u\n", attempt, i,
+              sizeof(choices) / sizeof(choices[0]), setret, lookret, after.type, after.prio);
+#else
+      (void)setret;
+      (void)lookret;
+#endif
+      ok = after.type == choices[i].type && after.prio == choices[i].prio;
+      if (!ok && !safe.type && after.prio == CONSOLE_PRIO_LOWEST &&
+          (after.type == RTP_PRIO_REALTIME || after.type == RTP_PRIO_NORMAL ||
+           after.type == RTP_PRIO_FIFO)) {
+        safe = after;
+      }
+    }
+  }
+  if (!ok && safe.type) {
+    /* A round-robin/time-sharing thread cannot shut the system out even if it
+     * never blocks. FIFO is accepted only at the lowest priority. Prefer an
+     * exact choice, but do not refuse to start when the kernel leaves us in a
+     * safe class at the bottom of the range. Never promote a low setting to
+     * the "high" priority by accident. */
+    after = safe;
+    ok = 1;
+    report_log("launcher: using fallback scheduling class %u/%u", after.type, after.prio);
   }
 #ifdef GOLOAD_DEBUG
   fprintf(stderr, "launcher: scheduling class %u/%u -> %u/%u\n", before.type, before.prio, after.type, after.prio);
@@ -150,20 +183,9 @@ start_watchdog(void) {
 int
 main(int argc, char **argv) {
   pid_t pid = getpid();
-  intptr_t rootvnode;
 
-  sceKernelSetProcessName(PROCESS_NAME);
-
-  /* Run as root outside the sandbox so /data and the network are reachable. */
-  if ((rootvnode = kernel_get_root_vnode())) {
-    kernel_set_proc_rootdir(pid, rootvnode);
-    kernel_set_proc_jaildir(pid, 0);
-  }
-  kernel_set_ucred_uid(pid, 0);
-  kernel_set_ucred_ruid(pid, 0);
-  kernel_set_ucred_svuid(pid, 0);
-  kernel_set_ucred_rgid(pid, 0);
-  kernel_set_ucred_svgid(pid, 0);
+  platform_set_process_name(PROCESS_NAME);
+  platform_raise_privileges(pid);
 
   report_begin();
   home_icon_install_once();
@@ -175,6 +197,7 @@ main(int argc, char **argv) {
                 "because a busy daemon could then freeze the console");
     return 1;
   }
+  report_log("launcher: scheduling priority is set");
 
 #ifdef GOLOAD_WATCHDOG
   start_watchdog();
@@ -187,7 +210,7 @@ main(int argc, char **argv) {
 #ifdef GO_DEBUG
       "GODEBUG=" GO_DEBUG,
 #endif
-      "PS5=1",
+      PLATFORM_ENV,
       0,
   };
 

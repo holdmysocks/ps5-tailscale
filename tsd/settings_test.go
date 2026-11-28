@@ -190,7 +190,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Hostname != "ps5" || s.Priority != priorityLow || !s.CheckUpdates || s.HTTPProxyAddr != "" || s.PasswordSet {
+	if s.Hostname != platformDefaultHostname || s.Priority != priorityLow || !s.CheckUpdates || s.HTTPProxyAddr != "" || s.PasswordSet {
 		t.Errorf("defaults: %+v", s)
 	}
 
@@ -265,6 +265,33 @@ func TestConfigMigration(t *testing.T) {
 	}
 	if !cfg.CheckUpdates {
 		t.Error("update checks should default to on for an existing config")
+	}
+}
+
+func TestPingIdentity(t *testing.T) {
+	if !isTailscalePing("ps5-tailscale 1.2.3\n") {
+		t.Error("the old PS5 ping was not recognised")
+	}
+	if !isTailscalePing(platformProductName + " 1.2.3\n") {
+		t.Error("the current platform ping was not recognised")
+	}
+	if isTailscalePing("something-else 1.2.3\n") {
+		t.Error("an unrelated service was recognised as Tailscale")
+	}
+}
+
+func TestStatusPagePlatformText(t *testing.T) {
+	page := renderStatusHTML()
+	if bytes.Contains(page, []byte("{{PLATFORM}}")) {
+		t.Error("the status page still has an unreplaced platform placeholder")
+	}
+	if !bytes.Contains(page, []byte("Tailscale on "+platformName)) {
+		t.Errorf("the status page does not name %s", platformName)
+	}
+	// The header is a wire-compatible marker, not display text. It must stay
+	// the same in both builds so an old instance can be recognised.
+	if !bytes.Contains(page, []byte("X-PS5-Tailscale")) {
+		t.Error("the API header was changed by the platform text replacement")
 	}
 }
 

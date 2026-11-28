@@ -59,14 +59,15 @@ func TestCheckSignature(t *testing.T) {
 }
 
 func TestBuiltInKeyIsValid(t *testing.T) {
-	if _, err := relsig.ParsePublicKey(updatePublicKey); err != nil {
-		t.Fatalf("updatePublicKey: %v", err)
+	if _, err := relsig.ParsePublicKey(platformUpdatePublicKey); err != nil {
+		t.Fatalf("platformUpdatePublicKey: %v", err)
 	}
 }
 
 func TestCanInstall(t *testing.T) {
 	withVersion(t, "1.0.0")
-	both := map[string]string{"tailscale-1.1.0.elf": "u1", "tailscale-1.1.0.elf.sig": "u2"}
+	current := payloadAssetName("1.1.0")
+	both := map[string]string{current: "u1", current + ".sig": "u2"}
 	oldNames := map[string]string{"tailscale.elf": "u1", "tailscale.elf.sig": "u2"}
 	otherVersion := map[string]string{"tailscale-1.0.9.elf": "u1", "tailscale-1.0.9.elf.sig": "u2"}
 	for _, tt := range []struct {
@@ -75,9 +76,9 @@ func TestCanInstall(t *testing.T) {
 	}{
 		{releaseInfo{Version: "1.1.0", Assets: both}, true},
 		{releaseInfo{Version: "1.0.0", Assets: both}, false},
-		{releaseInfo{Version: "1.1.0", Assets: oldNames}, true},
+		{releaseInfo{Version: "1.1.0", Assets: oldNames}, platformAcceptsPlainAssetName},
 		{releaseInfo{Version: "1.1.0", Assets: otherVersion}, false},
-		{releaseInfo{Version: "1.1.0", Assets: map[string]string{"tailscale-1.1.0.elf": "u1"}}, false},
+		{releaseInfo{Version: "1.1.0", Assets: map[string]string{current: "u1"}}, false},
 		{releaseInfo{Version: "1.1.0"}, false},
 	} {
 		if got := canInstall(tt.rel); got != tt.want {

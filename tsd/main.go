@@ -1,6 +1,6 @@
-// Command ps5tailscale runs Tailscale on a jailbroken PS5.
+// Command ps5tailscale runs Tailscale on a jailbroken PS4 or PS5.
 //
-// The PS5 kernel has no tunnel device, so Tailscale runs entirely in
+// The console kernel has no tunnel device, so Tailscale runs entirely in
 // userspace (tsnet + netstack). The console joins the tailnet as a node, and
 // every TCP connection that arrives for it over the tailnet is handed to the
 // matching port on localhost. That makes whatever is listening on the console
@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	_ "golang.org/x/crypto/x509roots/fallback" // the PS5 has no system CA bundle
+	_ "golang.org/x/crypto/x509roots/fallback" // the console has no system CA bundle
 
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
@@ -63,7 +63,7 @@ func main() {
 	if err != nil {
 		logf("config: %v (using defaults)", err)
 	}
-	logf("ps5-tailscale %s starting, hostname %q, web UI on %s", version, cfg.Hostname, cfg.WebAddr)
+	logf("%s %s starting, hostname %q, web UI on %s", platformProductName, version, cfg.Hostname, cfg.WebAddr)
 
 	// On the console, name lookups go to whichever DNS server answers; see
 	// dns.go. Elsewhere the system's resolver is left alone.
@@ -74,14 +74,13 @@ func main() {
 	}
 
 	// A payload that is sent again replaces the running instance, which is
-	// how an upgrade or a restart is done.
+	// how an upgrade or a restart is done. Use the pid file only when the
+	// status page could not stop it: a second SIGTERM during shutdown can
+	// confuse the PS4 Go signal handler.
+	pidFile := filepath.Join(dataDir, "tailscale.pid")
 	if stopRunningInstance(cfg.WebAddr) {
 		logf("stopped the instance that was already running")
-	}
-	// The status page of the old instance may have been unreachable, so
-	// also go by the process it recorded.
-	pidFile := filepath.Join(dataDir, "tailscale.pid")
-	if pid := stopRecordedInstance(pidFile); pid != 0 {
+	} else if pid := stopRecordedInstance(pidFile); pid != 0 {
 		logf("stopped a previous instance that was still running (pid %d)", pid)
 	}
 	if err := recordInstance(pidFile); err != nil {
@@ -137,6 +136,7 @@ type daemon struct {
 	lastNetChange time.Time
 	latest        releaseInfo    // newest release known, see update.go
 	update        updateProgress // an update being installed, see selfupdate.go
+	updateNow     chan struct{}  // asks watchForUpdates to check immediately
 
 	sessions   sessions         // browsers that have entered the password
 	access     accessCache      // recent decisions about who may connect
@@ -151,6 +151,7 @@ type daemon struct {
 
 func (d *daemon) run() error {
 	d.quit = make(chan struct{})
+	d.updateNow = make(chan struct{}, 1)
 
 	d.srv = &tsnet.Server{
 		Dir:      filepath.Join(dataDir, "state"),
@@ -440,7 +441,7 @@ func (d *daemon) setAuthURL(u string) {
 		return
 	}
 	d.logf("login URL: %s", u)
-	d.console.Printf("\nTo connect this PS5 to your tailnet, open:\n\n    %s\n\n(also shown at %s)\n", u, d.webURL())
+	d.console.Printf("\nTo connect this %s to your tailnet, open:\n\n    %s\n\n(also shown at %s)\n", platformName, u, d.webURL())
 	notify("Tailscale needs you to log in.\nOpen %s on a phone or PC.", d.webURL())
 }
 
@@ -476,7 +477,7 @@ func (d *daemon) setState(ctx context.Context, state string) {
 		d.console.Printf("Tailscale is connected: %s %s\n", name, ip)
 		notify("Tailscale connected\n%s\n%s", name, ip)
 	case "NeedsMachineAuth":
-		notify("Tailscale: this PS5 is waiting for approval in the admin console.")
+		notify("Tailscale: this %s is waiting for approval in the admin console.", platformName)
 	}
 }
 

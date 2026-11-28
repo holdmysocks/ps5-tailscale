@@ -31,6 +31,9 @@ const (
 
 // removeHomeIcon takes the Tailscale icon off the home screen.
 func removeHomeIcon() error {
+	if !platformSupportsHomeIcon {
+		return nil
+	}
 	helper, err := os.ReadFile(filepath.Join(dataDir, iconHelperFile))
 	if err != nil {
 		return err

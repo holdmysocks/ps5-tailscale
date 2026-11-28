@@ -1,10 +1,11 @@
-/* In-process loader for a Go program built for the PS5 (GOOS=freebsd,
- * -buildmode=pie, internal linking).
+/* In-process loader for a Go program built for a PlayStation console
+ * (GOOS=freebsd, -buildmode=pie, internal linking).
  *
- * The SDK crt has already widened the address range that is allowed to issue
- * syscalls, so the Go runtime can use its own raw SYSCALL instructions. All
- * that is left is to map the image, relocate it, and enter it the way the
- * FreeBSD kernel would: %rdi pointing at argc/argv/envp/auxv. */
+ * On PS5 the SDK crt has already widened the address range that is allowed to
+ * issue syscalls, so the Go runtime can use its own raw SYSCALL instructions.
+ * On PS4 the payload is expected to issue them directly. All that is left is
+ * to map the image, relocate it, and enter it the way the FreeBSD kernel
+ * would: %rdi pointing at argc/argv/envp/auxv. */
 
 #include <elf.h>
 #include <errno.h>
@@ -15,14 +16,15 @@
 
 #include <sys/mman.h>
 
-#include <ps5/kernel.h>
-
 #include "goload.h"
+#include "platform.h"
 #include "report.h"
 
-#define PS5_PAGE_SIZE 0x4000ul
-#define PAGE_TRUNC(x) ((x) & ~(PS5_PAGE_SIZE - 1))
-#define PAGE_ROUND(x) PAGE_TRUNC((x) + PS5_PAGE_SIZE - 1)
+/* Set from the kernel at the start of goload_run. The macros are only used
+ * after that. */
+static size_t page_size = 0x4000;
+#define PAGE_TRUNC(x) ((x) & ~(page_size - 1))
+#define PAGE_ROUND(x) PAGE_TRUNC((x) + page_size - 1)
 
 #define GO_STACK_SIZE (1ul << 20)
 
@@ -61,8 +63,9 @@ static uintptr_t dbg_vaddr;
 static void
 dbg_fault(int sig, siginfo_t *info, void *uctx) {
   ucontext_t *uc = uctx;
-  /* The PS5 kernel puts 0x30 extra bytes between uc_sigmask and uc_mcontext. */
-  mcontext_t *mc = (mcontext_t *)((char *)&uc->uc_mcontext + 0x30);
+  /* Both kernels put extra bytes between uc_sigmask and uc_mcontext; the
+   * offset is platform-specific. */
+  mcontext_t *mc = (mcontext_t *)((char *)&uc->uc_mcontext + PLATFORM_UCONTEXT_OFFSET);
   char buf[1024];
   uintptr_t rip = mc->mc_rip;
   int n = snprintf(buf, sizeof(buf),
@@ -135,6 +138,11 @@ goload_run(const uint8_t *image, size_t size, char *const argv[], char *const en
   int argc = 0;
   int envc = 0;
 
+  page_size = platform_page_size();
+  if (!page_size) {
+    page_size = 0x4000;
+  }
+
   if (image_check(image, size)) {
     report_fail("goload: the embedded program is not a relocatable x86-64 ELF image");
     return -1;
@@ -193,29 +201,24 @@ goload_run(const uint8_t *image, size_t size, char *const argv[], char *const en
     *(uintptr_t *)(bias + rela[i].r_offset) = bias + rela[i].r_addend;
   }
 
-  /* Segments are 4 KiB aligned but the PS5 uses 16 KiB pages, so protection
-   * is applied to whole pages: executable ones become R+X, the rest stays
-   * R+W. A page shared by text and read-only data ends up executable, which
-   * is harmless. */
+  report_log("goload: image mapped, making text executable");
+  /* Segments are 4 KiB aligned but both consoles use 16 KiB pages, so
+   * protection is applied to whole pages: executable ones become R+X, the
+   * rest stays R+W. A page shared by text and read-only data ends up
+   * executable, which is harmless. */
   for (int i = 0; i < ehdr->e_phnum; i++) {
     if (phdr[i].p_type != PT_LOAD || !(phdr[i].p_flags & PF_X)) {
       continue;
     }
     uintptr_t start = PAGE_TRUNC(bias + phdr[i].p_vaddr);
     uintptr_t end = PAGE_ROUND(bias + phdr[i].p_vaddr + phdr[i].p_memsz);
-    /* kernel_mprotect rewrites the protection of the whole kernel map entry
-     * that contains the address, so first let a regular mprotect split the
-     * text range off into an entry of its own. */
-    if (mprotect((void *)start, end - start, PROT_READ)) {
-      report_fail("goload: mprotect: %s", strerror(errno));
-      return -1;
-    }
-    if (kernel_mprotect(-1, start, end - start, PROT_READ | PROT_EXEC)) {
-      report_fail("goload: could not make the program executable (kernel_mprotect failed); "
+    if (platform_make_executable((void *)start, end - start)) {
+      report_fail("goload: could not make the program executable; "
                   "this firmware or jailbreak may not allow it");
       return -1;
     }
   }
+  report_log("goload: text executable");
 
   stack = mmap(0, GO_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (stack == MAP_FAILED) {
@@ -246,7 +249,7 @@ goload_run(const uint8_t *image, size_t size, char *const argv[], char *const en
   }
   *p++ = 0;
   *p++ = AT_PAGESZ;
-  *p++ = PS5_PAGE_SIZE;
+  *p++ = page_size;
   *p++ = AT_NULL;
   *p++ = 0;
 

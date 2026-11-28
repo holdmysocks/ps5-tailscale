@@ -44,7 +44,8 @@ type config struct {
 	Forwards []forwardRule `json:"forwards,omitempty"`
 	// UDPPorts lists the console's UDP ports that are reachable from the
 	// tailnet. The default covers PS5 Remote Play and a Sunshine host on the
-	// console. An empty list turns inbound UDP off.
+	// PS5, or the PS4 discovery and Remote Play profile. An empty list turns
+	// inbound UDP off.
 	UDPPorts []uint16 `json:"udpPorts"`
 	// BlockedPorts lists local TCP ports that are never exposed to the tailnet.
 	BlockedPorts []uint16 `json:"blockedPorts,omitempty"`
@@ -75,10 +76,10 @@ type config struct {
 
 func defaultConfig() config {
 	return config{
-		Hostname:     "ps5",
+		Hostname:     platformDefaultHostname,
 		WebAddr:      ":8090",
 		ReceiveDir:   defaultReceiveDir,
-		UDPPorts:     slices.Clone(defaultUDPPorts),
+		UDPPorts:     slices.Clone(platformDefaultUDPPorts),
 		CheckUpdates: true,
 	}
 }
@@ -105,7 +106,7 @@ func loadConfig(path string) (config, error) {
 // versions into their current form.
 func (cfg *config) normalize() {
 	if cfg.Hostname == "" {
-		cfg.Hostname = "ps5"
+		cfg.Hostname = platformDefaultHostname
 	}
 	if cfg.WebAddr == "" {
 		cfg.WebAddr = ":8090"

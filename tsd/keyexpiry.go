@@ -89,7 +89,7 @@ func (d *daemon) watchKeyExpiry(ctx context.Context) {
 			left = "in " + plural(n, "day")
 		}
 		d.logf("this console's Tailscale key expires %s (%s)", left, expiry.Local().Format("2006-01-02"))
-		notify("Tailscale: this PS5's key expires %s.\nLog in again or turn off key expiry.\n%s", left, d.webURL())
+		notify("Tailscale: this %s's key expires %s.\nLog in again or turn off key expiry.\n%s", platformName, left, d.webURL())
 	}
 }
 

@@ -118,7 +118,7 @@ func (d *daemon) diagnostics(r *http.Request) []byte {
 	latest := d.latest.Version
 	d.mu.Unlock()
 
-	fmt.Fprintf(&out, "ps5-tailscale diagnostics\n")
+	fmt.Fprintf(&out, "%s diagnostics\n", platformProductName)
 	fmt.Fprintf(&out, "Please read this file before posting it. E-mail addresses, the tailnet's name, public IP\n")
 	fmt.Fprintf(&out, "addresses, keys and the password have been removed; device names and tailnet addresses have not.\n\n")
 	fmt.Fprintf(&out, "version:      %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
@@ -191,7 +191,7 @@ func (d *daemon) diagnostics(r *http.Request) []byte {
 }
 
 func (d *daemon) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
-	name := fmt.Sprintf("ps5-tailscale-diagnostics-%s-%s.txt", version, time.Now().UTC().Format("20060102-150405"))
+	name := fmt.Sprintf("%s-diagnostics-%s-%s.txt", platformProductName, version, time.Now().UTC().Format("20060102-150405"))
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")

@@ -1,9 +1,10 @@
-# Send an ELF payload to the PS5 ELF loader and print whatever it writes back.
-#   $env:PS5_HOST = '192.168.1.50'
+# Send an ELF payload to the console's ELF loader and print whatever it writes
+# back. Works for the PS5 and for the PS4 route (elfldr on 9021).
+#   $env:PS5_HOST = '192.168.1.50'   # or $env:PS4_HOST
 #   .\tools\ps5send.ps1 -File out\hello.elf [-Seconds 20]
 param(
     [Parameter(Mandatory = $true)][string]$File,
-    [string]$PS5Host = $env:PS5_HOST,   # the console's address
+    [Alias('Host')][string]$PS5Host = $(if ($env:PS4_HOST) { $env:PS4_HOST } else { $env:PS5_HOST }),
     [int]$Port = 9021,
     [int]$Seconds = 20,      # stop listening after this long
     [int]$IdleSeconds = 0    # if > 0, also stop after this long without output
@@ -35,5 +36,5 @@ while ([DateTime]::UtcNow -lt $deadline) {
     }
 }
 Write-Host ''
-if ($closed) { Write-Host '[connection closed by PS5]' } else { Write-Host '[stopped listening]' }
+if ($closed) { Write-Host '[connection closed by console]' } else { Write-Host '[stopped listening]' }
 $client.Close()
