@@ -1,13 +1,15 @@
 # Building
 
-The build scripts are PowerShell and were written on Windows 11. Nothing is
-installed system-wide; everything lives in the repository folder.
+The PS5 build scripts are PowerShell and were written on Windows 11. The
+PS4 build also has a shell script for Linux or WSL. Nothing is installed
+system-wide; everything lives in the repository folder.
 
 ## Layout the scripts expect
 
 ```
 toolchain\llvm\bin\            clang.exe, ld.lld.exe (LLVM 20 or newer; 23.1.2 was used)
 toolchain\ps5-payload-sdk\     ps5-payload-sdk release (v0.43 was used)
+toolchain\ps4-payload-sdk\     ps4-payload-sdk release (v0.9 was used)
 goroot\                        Go 1.27.1 with patches\go1.27.1-ps5.patch applied
 ```
 
@@ -58,34 +60,63 @@ These folders are not in the repository.
 `-HomeIcon` also builds `appicon\` into `out\appicon.elf` and embeds it in
 the launcher.
 
+## PS4
+
+The PS4 build uses `ps4-payload-sdk` and the same patched Go tree, with
+`-tags ps4`. On Linux or WSL:
+
+```bash
+export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
+export GOROOT=/path/to/goroot
+./tools/build-ps4.sh --version 0.1.0
+```
+
+The C launcher is compiled with `-DPLATFORM_PS4`, which selects
+`launcher/platform_ps4.c`. The PowerShell scripts take `-Platform ps4` and
+expect `toolchain\ps4-payload-sdk`. See [PS4.md](PS4.md) for the install
+route.
+
 ## Making a release
 
 ```powershell
-.\tools\make-release.ps1 -Version 1.2.3
+.\tools\make-release.ps1 -Version 1.2.3 -Platforms all
 ```
 
-builds the payload and puts three files in `out\release-1.2.3`:
-`tailscale-1.2.3.elf`, its signature `tailscale-1.2.3.elf.sig`, and
+builds both payloads and puts five files in `out\release-1.2.3`:
+`tailscale-1.2.3.elf`, its signature `tailscale-1.2.3.elf.sig`,
+`tailscale-ps4-1.2.3.elf`, its signature `tailscale-ps4-1.2.3.elf.sig`, and
 `SHA256SUMS.txt`. The version in the file name is what the status page looks
 for (`payloadAssetName` in `tsd\selfupdate.go`).
-Attach all three to the GitHub release, and tag it `v1.2.3`. The status
+Attach all five to the GitHub release, and tag it `v1.2.3`. The status
 page's **Install** button only offers a release that has the first two, and
 only installs it if the signature is good and is for that very version.
 
+For a PS5-only hotfix use `-Platforms ps5`; the PS4 build is then not offered
+an update for that release. The PS4 key starts as `PLACEHOLDER_KEY` in
+`tsd\platform_ps4.go`; `make-release.ps1` refuses to build a PS4 asset until
+the owner replaces it. If the release machine has no PS4 SDK, build
+`tailscale-ps4-<version>.elf` from the commit being released elsewhere and
+pass it with `-PS4Elf`; the owner still signs it here.
+
 ### The signing key
 
-Releases are signed with an Ed25519 key. Its public half is
-`updatePublicKey` in `tsd\selfupdate.go`; the private half is a small file
-that stays out of the repository:
+Releases are signed with Ed25519 keys. The PS5 key is the existing release
+key; its public half is `platformUpdatePublicKey` in
+`tsd\platform_ps5.go`. The PS4 key is separate; its public half is in
+`tsd\platform_ps4.go`, so a renamed PS5 asset cannot pass as a PS4 update.
+The private halves are small files that stay out of the repository:
 
 ```
-%USERPROFILE%\.ps5-tailscale\release-signing.key   (Windows)
-~/.ps5-tailscale/release-signing.key               (Linux, macOS)
+%USERPROFILE%\.ps5-tailscale\release-signing.key   (Windows, PS5)
+~/.ps5-tailscale/release-signing.key               (Linux, macOS, PS5)
+%USERPROFILE%\.ps4-tailscale\release-signing.key   (Windows, PS4)
+~/.ps4-tailscale/release-signing.key               (Linux, macOS, PS4)
 ```
 
-`PS5TS_SIGNING_KEY` names another location. The file is not encrypted, so
-that a release can be made without typing anything; treat it like an SSH
-key. The tool that manages it is `tsd\cmd\signrelease`, run from `tsd`:
+`TS_SIGNING_KEY` names the key for one command; `PS5TS_SIGNING_KEY` remains
+as the old name for the PS5 key. The file is not encrypted, so that a release
+can be made without typing anything; treat it like an SSH key. The tool that
+manages it is `tsd\cmd\signrelease`, run from `tsd`:
 
 ```powershell
 go run ./cmd/signrelease pubkey                      # show the public key
@@ -93,36 +124,54 @@ go run ./cmd/signrelease backup -out Z:\keys\ps5-tailscale-signing.backup
 go run ./cmd/signrelease restore -in Z:\keys\ps5-tailscale-signing.backup
 ```
 
-- **Back it up.** `backup` writes a copy encrypted with a passphrase you
-  type, meant for a NAS, a USB stick or a password manager. Without the
+For the PS4 key, set `TS_SIGNING_KEY` first:
+
+```bash
+TS_SIGNING_KEY=~/.ps4-tailscale/release-signing.key \
+  go run ./cmd/signrelease keygen
+TS_SIGNING_KEY=~/.ps4-tailscale/release-signing.key \
+  go run ./cmd/signrelease pubkey
+```
+
+- **Back up both keys.** `backup` writes a copy encrypted with a passphrase
+  you type, meant for a NAS, a USB stick or a password manager. Without the
   passphrase the copy is useless, to you as well, so keep the passphrase
   somewhere other than next to the file.
 - **Building on another PC.** Copy the backup there and run `restore`. It
   refuses to overwrite a key that is already present.
-- **If the key is lost,** consoles running releases made with it can no
+- **If a key is lost,** consoles running releases made with it can no
   longer install updates from the page: a release signed with a new key is
   refused. Their owners have to send the new payload by hand once.
-- **If the key leaks,** make a new one (`keygen`, after moving the old file
-  away), put its public half in `selfupdate.go` and release. The same
-  one-time manual update applies.
-- **A fork** that publishes its own releases needs its own key and its own
-  `releasesAPI` in `tsd\update.go`.
+- **If a key leaks,** make a new one (`keygen`, after moving the old file
+  away), put its public half in the matching `platform_*.go` and release.
+  The same one-time manual update applies.
+- **A fork** that publishes its own releases needs its own keys, its own
+  `releasesAPI` in `tsd\update.go`, and its own asset names.
 
 Test builds can use a throwaway key and a local "release":
 
 ```powershell
 .\tools\build-payload.ps1 -GoDir tsd -Name test -Version 0.0.1 -HomeIcon `
-    -Set 'main.updatePublicKey=<base64>', 'main.releasesAPI=http://127.0.0.1:18099/latest.json'
+    -Set 'main.platformUpdatePublicKey=<base64>', 'main.releasesAPI=http://127.0.0.1:18099/latest.json'
+```
+
+For PS4, `build-ps4.sh` has the same `--set` option:
+
+```bash
+./tools/build-ps4.sh --version 0.8.0 \
+  --set main.platformUpdatePublicKey=<base64> \
+  --set main.releasesAPI=http://127.0.0.1:18099/latest.json
 ```
 
 ## Sending to the console
 
 ```powershell
-$env:PS5_HOST = '192.168.1.50'   # your console
+$env:PS5_HOST = '192.168.1.50'   # your console; PS4_HOST also works
 .\tools\ps5send.ps1 -File out\tailscale.elf
 ```
 
-`ps5send.ps1` prints whatever the payload writes back.
+`ps5send.ps1` prints whatever the payload writes back. It reads `PS4_HOST`
+first and then `PS5_HOST`, so the same script works for both consoles.
 
 ## Tests
 

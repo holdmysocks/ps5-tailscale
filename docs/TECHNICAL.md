@@ -1,9 +1,9 @@
 # Technical notes
 
-How Tailscale, a Go program, runs on a PS5, and what was learned about the
-console along the way. Everything here was measured on one console
-(firmware 13.42, `kern.osreldate` 900000); treat it as observations, not a
-specification.
+How Tailscale, a Go program, runs on a PS5 or PS4, and what was learned
+about the console along the way. The PS5 observations were made on firmware
+13.42, `kern.osreldate` 900000; the PS4 target is described below. Treat it
+as observations, not a specification.
 
 ## Architecture
 
@@ -68,16 +68,19 @@ way is a failure in the SDK's crt, which runs before any of this.
   on the page and announced once on the console; the announced version is
   kept in `/data/tailscale/update-notified`.
 - Installing an update (`selfupdate.go`, `relsig/`): on request only. The
-  release's `tailscale-<version>.elf.sig` names a version and a SHA-256 and carries an
-  Ed25519 signature over both. The daemon checks the signature against the
-  public key built into it, that the version is the release's and newer than
-  its own, downloads the payload to `/data/tailscale/update/`, compares the
-  hash, optionally replaces the copy named by `payloadPath` (temporary file,
-  then rename), and writes the payload to the ELF loader on 127.0.0.1:9021.
-  The new instance stops the old one as with any payload sent again, and
-  removes the download when it starts. The connection to the loader is kept
-  open until the old process exits, because it is the new payload's standard
-  output.
+  PS5 asset is `tailscale-<version>.elf`; the PS4 asset is
+  `tailscale-ps4-<version>.elf`. Each `.sig` names a version and a SHA-256
+  and carries an Ed25519 signature over both. The daemon checks the signature
+  against the public key built into its platform file, that the version is
+  the release's and newer than its own, downloads the payload to
+  `/data/tailscale/update/`, compares the hash, optionally replaces the copy
+  named by `payloadPath` (temporary file, then rename), and writes the payload
+  to the ELF loader on 127.0.0.1:9021. The PS4 build uses a separate key and
+  does not accept the legacy plain `tailscale.elf` asset; both stop a renamed
+  PS5 payload from being installed on a PS4. The new instance stops the old
+  one as with any payload sent again, and removes the download when it starts.
+  The connection to the loader is kept open until the old process exits,
+  because it is the new payload's standard output.
 - Taildrop (`taildrop.go`): tsnet does not link Taildrop in; importing
   `tailscale.com/feature/taildrop` does. Received files wait in
   `state/files/<login>-uid-<n>/`. The daemon long-polls for them, copies each
@@ -192,6 +195,22 @@ apply `SOCK_NONBLOCK`/`SOCK_CLOEXEC` with `fcntl`.
   Ethernet), listening sockets fail with errno 163, a Sony-specific code, and
   do not recover. The daemon's listeners reopen themselves
   (`tsd/listener.go`).
+
+## The PS4 target
+
+The PS4 build uses the same Go source and syscall emulation, with
+`ps4-payload-sdk` and `-tags ps4`; `tsd/platform_ps4.go` holds the
+differences. The compiler target is `x86_64-scie-ps4`.
+
+The tested PS4 firmware has the same 0x30-byte gap before `uc_mcontext` as
+the PS5, so `consoleUcontextPad` stays 48. `KERN_PROC_PID` returns a FreeBSD
+9 `kinfo_proc` with the same `ki_pid`/`ki_start` offsets as the PS5, which
+the pid file uses. The route parser handles both `if_data` layouts. The
+SDK's `kernel_mprotect()` is only available on some firmware; the loader
+tries ordinary `mprotect(RX)` first and falls back to an RWX mapping.
+
+The PS4 build is experimental; [PS4.md](PS4.md) has the install route and
+the tested firmware.
 
 ## Scheduling
 

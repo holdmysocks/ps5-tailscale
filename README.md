@@ -17,6 +17,17 @@ Puts a jailbroken PS5 on your [Tailscale](https://tailscale.com) network.
 
 It runs the real Tailscale client code (v1.104.0) as a single payload.
 
+## PS4
+
+Puts a jailbroken PS4 on your [Tailscale](https://tailscale.com) network too.
+The same daemon runs as a payload: login, the status page, TCP forwarding,
+Taildrop, the Remote Play UDP ports and self-update work; the home screen
+icon is PS5-only.
+
+PS4 releases are `tailscale-ps4-<version>.elf`, signed with a separate
+PS4-only key. The first build has to be sent by hand once. See
+[docs/PS4.md](docs/PS4.md) for install and firmware notes.
+
 ![The status page](docs/status-page.png)
 
 > **Unofficial and experimental.** This project is not affiliated with or
@@ -190,6 +201,11 @@ is signed with this project's release key and is the version it claims to be,
 and starts it; the login and settings are kept. Nothing is ever installed
 without that button being pressed. It needs an ELF loader on port 9021, like
 sending the payload by hand does.
+
+On the PS4 the release asset is `tailscale-ps4-<version>.elf`, signed with a
+PS4-only key. The first self-update build has to be sent by hand once; after
+that **Install** works the same way. The PS4 build never accepts the PS5
+`tailscale.elf` name.
 
 Installing from the page replaces the copy that is running, not the file
 your payload manager or autoloader starts with the console. **Check your
