@@ -161,6 +161,13 @@ func (d *daemon) run() error {
 	if d.cfg.ControlURL != "" {
 		d.srv.ControlURL = d.cfg.ControlURL
 	}
+	d.srv.Port = d.cfg.ListenPort
+	if eps := validEndpoints(d.cfg.StaticEndpoints, d.logf); eps != "" {
+		// tsnet has no option for this; magicsock reads it once, when it first
+		// works out the endpoints, so it has to be set before Start.
+		os.Setenv("TS_DEBUG_PRETENDPOINT", eps)
+		d.logf("static endpoints: %s", eps)
+	}
 	// Tailscale's own log always goes to the debug log; the main log only
 	// gets it when asked.
 	if d.cfg.Verbose || forceVerbose == "1" {
