@@ -345,6 +345,8 @@ optional.
   "passwordHash": "",
   "httpProxyAddr": "",
   "controlURL": "",
+  "listenPort": 0,
+  "staticEndpoints": [],
   "acceptRoutes": false,
   "sunshineHosts": [
     {"host": "gaming-pc"},
@@ -372,6 +374,8 @@ optional.
 | `passwordHash` | The status page's password, hashed. Set it on the status page; delete the field to remove a forgotten password. |
 | `httpProxyAddr` | Where the HTTP proxy listens. Empty, the default, is off. |
 | `controlURL` | A coordination server other than Tailscale's. File only. |
+| `listenPort` | The UDP port Tailscale itself (WireGuard) listens on. 0, the default, picks a new one at each start. Set it to forward one fixed port to the console on your router; see `staticEndpoints`. File only. Applied when Tailscale starts. |
+| `staticEndpoints` | Extra `ip:port` addresses the console tells your other devices to reach it at, for example `["192.168.1.148:41641"]`: the outside address of the router the console sits behind, with `listenPort` forwarded there. For a console behind a second router, where every connection is otherwise relayed (see Troubleshooting). File only. Applied when Tailscale starts. |
 | `acceptRoutes` | Use the subnet routes other devices advertise, like `tailscale up --accept-routes`, so a forward can reach a host on a network behind a subnet router (for example `192.168.1.20:8096`), not only tailnet devices. Off by default, as for Tailscale on Linux and FreeBSD. File only. Applied when Tailscale starts. |
 | `sunshineHosts` | The Sunshine hosts and, where it is not 47989, their port. |
 | `forwards` | What "Reach a device from this PS5" sets up: `proto` is `tcp` or `udp`, `listen` the address on the console, `target` a tailnet device (or, with `acceptRoutes`, a host behind a subnet router) and port. |
@@ -439,6 +443,17 @@ Left to do by hand:
   status page and press **test**. "Relayed" means the two devices could not
   connect directly and the traffic takes a detour; that is usually a router
   or firewall on one side blocking UDP.
+- **Always relayed at home, with the console behind a second router.** For
+  example the console on its own router (192.168.2.x) whose outside is your
+  main network (192.168.1.x), and your other devices on the main network or
+  behind yet another router. The console only learns its public address,
+  which your devices at home cannot use unless the main router supports
+  hairpin NAT, and its address behind the second router, which they cannot
+  reach. On the console's router, forward one UDP port to the console, and in
+  `/data/tailscale/config.json` set `listenPort` to that port and
+  `staticEndpoints` to the router's outside address with it, for example
+  `"listenPort": 41641, "staticEndpoints": ["192.168.1.148:41641"]`. After
+  starting Tailscale again, the status page should show **direct**.
 - **"Not logged in" after logging in.** Press **Log in again** for a fresh
   link.
 - **Forgot the status page password.** Delete the `passwordHash` line from

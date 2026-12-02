@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/netip"
 	"os"
 	"slices"
+	"strings"
 )
 
 // config is read from /data/tailscale/config.json. Every field is optional.
@@ -26,6 +28,16 @@ type config struct {
 	HTTPProxyAddr string `json:"httpProxyAddr"`
 	// ControlURL selects a coordination server other than Tailscale's.
 	ControlURL string `json:"controlURL,omitempty"`
+	// ListenPort is the UDP port WireGuard listens on. 0, the default, picks
+	// a random one at each start. Set it to forward one fixed port on the
+	// router. Applied at start.
+	ListenPort uint16 `json:"listenPort,omitempty"`
+	// StaticEndpoints are extra ip:port addresses the console tells its peers
+	// to reach it at, for example a router's WAN address with ListenPort
+	// forwarded to the console. That is what makes direct connections
+	// possible behind a double NAT, where neither STUN nor UPnP finds an
+	// address the other devices can reach. Applied at start.
+	StaticEndpoints []string `json:"staticEndpoints,omitempty"`
 	// AcceptRoutes makes the console use the subnet routes that other
 	// devices advertise, like tailscale up --accept-routes, so a local
 	// forward can reach a host on a network behind a subnet router, not only
@@ -134,4 +146,23 @@ func saveConfig(path string, cfg config) error {
 		return err
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+// validEndpoints joins the static endpoints that parse as ip:port with commas,
+// the form TS_DEBUG_PRETENDPOINT takes, and logs the ones that do not.
+func validEndpoints(eps []string, logf func(string, ...any)) string {
+	var ok []string
+	for _, e := range eps {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		ap, err := netip.ParseAddrPort(e)
+		if err != nil {
+			logf("static endpoint %q ignored: %v", e, err)
+			continue
+		}
+		ok = append(ok, ap.String())
+	}
+	return strings.Join(ok, ",")
 }
