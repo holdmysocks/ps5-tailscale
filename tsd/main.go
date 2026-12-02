@@ -167,6 +167,10 @@ func (d *daemon) run() error {
 		// works out the endpoints, so it has to be set before Start.
 		os.Setenv("TS_DEBUG_PRETENDPOINT", eps)
 		d.logf("static endpoints: %s", eps)
+	} else {
+		// A restart within this process must not keep endpoints that were
+		// removed from the config since the last start.
+		os.Unsetenv("TS_DEBUG_PRETENDPOINT")
 	}
 	// Tailscale's own log always goes to the debug log; the main log only
 	// gets it when asked.
