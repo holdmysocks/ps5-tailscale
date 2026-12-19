@@ -24,6 +24,12 @@ It runs the real Tailscale client code (v1.104.0) as a single payload.
 > runs homebrew with full privileges on a jailbroken system; use it at your
 > own risk.
 
+> **On a PS4 instead?** [OrbisTunnel](https://github.com/SirHumza/OrbisTunnel)
+> is a separate community project that does the same thing for a jailbroken
+> PS4: a userspace `tsnet` ELF payload that forwards the console's TCP ports
+> and the Remote Play UDP ports over the tailnet. It is not affiliated with
+> this project.
+
 ## What it is not
 
 The PS5 kernel has no tunnel device, so Tailscale cannot become a system-wide
