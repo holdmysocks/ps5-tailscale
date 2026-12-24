@@ -157,6 +157,13 @@ and `statfs` layouts). Anything not emulated returns `ENOSYS`. Because
 points, they are covered too. `socket` and `socketpair` are also diverted, to
 apply `SOCK_NONBLOCK`/`SOCK_CLOEXEC` with `fcntl`.
 
+These entry points receive pointers as `uintptr`, which the runtime does not
+update when a goroutine's stack grows and moves. So `ps5Emulate` and everything
+above it is `//go:nosplit` and only turns those arguments back into pointers;
+the work happens in one ordinary function per system call. Keep it that way: a
+stack that grows while an address is still a `uintptr` sends the result to
+freed memory, and the caller's buffer stays as it was.
+
 ### Other kernel behaviour
 
 - Page size is 16384. The Go linker aligns segments to 4096; the loader
