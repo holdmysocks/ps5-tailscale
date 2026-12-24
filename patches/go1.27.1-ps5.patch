@@ -300,10 +300,10 @@ index bb4e9db..5316f1f 100644
  	MOVQ	num+0(FP), AX	// syscall entry
 diff --git a/src/syscall/ps5_freebsd_amd64.go b/src/syscall/ps5_freebsd_amd64.go
 new file mode 100644
-index 0000000..c369a88
+index 0000000..919fe41
 --- /dev/null
 +++ b/src/syscall/ps5_freebsd_amd64.go
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,651 @@
 +// This file is part of the PS5 patch for Go from the ps5-tailscale project.
 +// Like the rest of the patch it is distributed under Go's BSD-style license,
 +// which can be found in the LICENSE file.
@@ -336,22 +336,27 @@ index 0000000..c369a88
 +func rawSysDirect(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err Errno)
 +func rawSysDirect6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err Errno)
 +
++//go:nosplit
 +func ps5Syscall(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err Errno) {
 +	return ps5Emulate(sysDirect6, trap, a1, a2, a3, 0, 0, 0)
 +}
 +
++//go:nosplit
 +func ps5Syscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err Errno) {
 +	return ps5Emulate(sysDirect6, trap, a1, a2, a3, a4, a5, a6)
 +}
 +
++//go:nosplit
 +func ps5Syscall9(trap, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) (r1, r2 uintptr, err Errno) {
 +	return ps5Emulate(sysDirect6, trap, a1, a2, a3, a4, a5, a6)
 +}
 +
++//go:nosplit
 +func ps5RawSyscall(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err Errno) {
 +	return ps5Emulate(rawSysDirect6, trap, a1, a2, a3, 0, 0, 0)
 +}
 +
++//go:nosplit
 +func ps5RawSyscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err Errno) {
 +	return ps5Emulate(rawSysDirect6, trap, a1, a2, a3, a4, a5, a6)
 +}
@@ -411,137 +416,195 @@ index 0000000..c369a88
 +
 +type ps5Call func(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err Errno)
 +
++// ps5Emulate hands an emulated call to the function that does the work.
++//
++// Callers pass their pointers as uintptr, which neither the garbage collector
++// nor the stack copier recognises. The real system call stubs get away with it
++// because they never grow the stack. The emulation is ordinary Go: when the
++// goroutine's stack has to grow in here it moves, and a uintptr to a buffer on
++// it keeps the old address. The result then goes to freed memory and the caller
++// finds its buffer unchanged, which for getrandom means random numbers that
++// are all zero.
++//
++// So this function and everything between it and the caller are nosplit, and
++// all it does is turn the pointer arguments back into pointers. From there on
++// the runtime keeps them current. The other arguments have to stay uintptr:
++// the runtime throws when it finds a small integer in a pointer.
++//
++//go:nosplit
 +func ps5Emulate(call ps5Call, trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err Errno) {
 +	switch trap {
 +	case ps5SysSocket:
-+		flags := a2 & (ps5SockCloexec | ps5SockNonblock)
-+		r1, r2, err = call(ps5SysSocket, a1, a2&^flags, a3, 0, 0, 0)
-+		if err == 0 {
-+			ps5SetFdFlags(r1, flags&ps5SockCloexec != 0, flags&ps5SockNonblock != 0)
-+		}
-+		return
-+
++		return ps5Socket(call, a1, a2, a3)
 +	case ps5SysSocketpair:
-+		flags := a2 & (ps5SockCloexec | ps5SockNonblock)
-+		r1, r2, err = call(ps5SysSocketpair, a1, a2&^flags, a3, a4, 0, 0)
-+		if err == 0 && flags != 0 {
-+			fds := (*[2]int32)(unsafe.Pointer(a4))
-+			ps5SetFdFlags(uintptr(fds[0]), flags&ps5SockCloexec != 0, flags&ps5SockNonblock != 0)
-+			ps5SetFdFlags(uintptr(fds[1]), flags&ps5SockCloexec != 0, flags&ps5SockNonblock != 0)
-+		}
-+		return
-+
++		return ps5Socketpair(call, a1, a2, a3, (*[2]int32)(unsafe.Pointer(a4)))
 +	case ps5NewAccept4:
-+		r1, r2, err = call(ps5SysAccept, a1, a2, a3, 0, 0, 0)
-+		if err == 0 {
-+			ps5SetFdFlags(r1, a4&ps5SockCloexec != 0, a4&ps5SockNonblock != 0)
-+		}
-+		return
-+
++		return ps5Accept4(call, a1, unsafe.Pointer(a2), unsafe.Pointer(a3), a4)
 +	case ps5NewPipe2:
-+		// pipe returns the two descriptors in the result registers.
-+		r1, r2, err = call(ps5SysPipe, 0, 0, 0, 0, 0, 0)
-+		if err != 0 {
-+			return
-+		}
-+		fds := (*[2]int32)(unsafe.Pointer(a1))
-+		fds[0], fds[1] = int32(r1), int32(r2)
-+		ps5SetFdFlags(r1, a2&O_CLOEXEC != 0, a2&O_NONBLOCK != 0)
-+		ps5SetFdFlags(r2, a2&O_CLOEXEC != 0, a2&O_NONBLOCK != 0)
-+		return 0, 0, 0
-+
++		return ps5Pipe2(call, (*[2]int32)(unsafe.Pointer(a1)), a2)
 +	case ps5NewPpoll:
-+		timeout := -1
-+		if a3 != 0 {
-+			ts := (*Timespec)(unsafe.Pointer(a3))
-+			timeout = int(ts.Sec*1000 + (ts.Nsec+999999)/1000000)
-+		}
-+		return call(ps5SysPoll, a1, a2, uintptr(timeout), 0, 0, 0)
-+
++		return ps5Ppoll(call, unsafe.Pointer(a1), a2, (*Timespec)(unsafe.Pointer(a3)))
 +	case ps5NewFutimens:
-+		tv, omit, e := ps5Timevals(a2, func(st *ps5Stat) Errno {
-+			_, _, e := rawSysDirect(ps5SysFstat, a1, uintptr(unsafe.Pointer(st)), 0)
-+			return e
-+		})
-+		if e != 0 || omit {
-+			return ps5Result(e)
-+		}
-+		r1, r2, err = call(ps5SysFutimes, a1, uintptr(unsafe.Pointer(tv)), 0, 0, 0, 0)
-+		runtime.KeepAlive(tv)
-+		return
-+
++		return ps5Futimens(call, a1, (*[2]Timespec)(unsafe.Pointer(a2)))
 +	case ps5NewUtimensat:
-+		tv, omit, e := ps5Timevals(a3, func(st *ps5Stat) Errno {
-+			_, _, e := rawSysDirect6(ps5SysFstatat, a1, a2, uintptr(unsafe.Pointer(st)), a4&ps5AtNofollow, 0, 0)
-+			return e
-+		})
-+		if e != 0 || omit {
-+			return ps5Result(e)
-+		}
-+		switch {
-+		case a4&ps5AtNofollow != 0:
-+			r1, r2, err = call(ps5SysLutimes, a2, uintptr(unsafe.Pointer(tv)), 0, 0, 0, 0)
-+		case int32(a1) == ps5AtFdcwd:
-+			r1, r2, err = call(ps5SysUtimes, a2, uintptr(unsafe.Pointer(tv)), 0, 0, 0, 0)
-+		default:
-+			r1, r2, err = call(ps5SysFutimesat, a1, a2, uintptr(unsafe.Pointer(tv)), 0, 0, 0)
-+		}
-+		runtime.KeepAlive(tv)
-+		return
-+
++		return ps5Utimensat(call, a1, unsafe.Pointer(a2), (*[2]Timespec)(unsafe.Pointer(a3)), a4)
 +	case ps5NewFdatasync:
-+		return call(ps5SysFsync, a1, 0, 0, 0, 0, 0)
-+
++		return ps5Fdatasync(call, a1)
 +	case ps5NewFstat:
-+		var st ps5Stat
-+		r1, r2, err = call(ps5SysFstat, a1, uintptr(unsafe.Pointer(&st)), 0, 0, 0, 0)
-+		if err == 0 {
-+			st.convert((*Stat_t)(unsafe.Pointer(a2)))
-+		}
-+		return
-+
++		return ps5Fstat(call, a1, (*Stat_t)(unsafe.Pointer(a2)))
 +	case ps5NewFstatat:
-+		var st ps5Stat
-+		r1, r2, err = call(ps5SysFstatat, a1, a2, uintptr(unsafe.Pointer(&st)), a4, 0, 0)
-+		if err == 0 {
-+			st.convert((*Stat_t)(unsafe.Pointer(a3)))
-+		}
-+		return
-+
++		return ps5Fstatat(call, a1, unsafe.Pointer(a2), (*Stat_t)(unsafe.Pointer(a3)), a4)
 +	case ps5NewGetdirentries:
-+		n, e := ps5Getdirentries(call, a1, unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3)), (*int64)(unsafe.Pointer(a4)))
-+		if e != 0 {
-+			return ps5Result(e)
-+		}
-+		return uintptr(n), 0, 0
-+
-+	case ps5NewStatfs, ps5NewFstatfs:
-+		old := uintptr(ps5SysStatfs)
-+		if trap == ps5NewFstatfs {
-+			old = ps5SysFstatfs
-+		}
-+		var st ps5Statfs
-+		r1, r2, err = call(old, a1, uintptr(unsafe.Pointer(&st)), 0, 0, 0, 0)
-+		if err == 0 {
-+			st.convert((*Statfs_t)(unsafe.Pointer(a2)))
-+		}
-+		return
-+
++		return ps5Getdirentries(call, a1, (*byte)(unsafe.Pointer(a2)), a3, (*int64)(unsafe.Pointer(a4)))
++	case ps5NewStatfs:
++		return ps5StatfsPath(call, unsafe.Pointer(a1), (*Statfs_t)(unsafe.Pointer(a2)))
++	case ps5NewFstatfs:
++		return ps5Fstatfs(call, a1, (*Statfs_t)(unsafe.Pointer(a2)))
 +	case ps5NewMknodat:
-+		return call(ps5SysMknodat, a1, a2, a3, a4, 0, 0)
-+
++		return ps5Mknodat(call, a1, unsafe.Pointer(a2), a3, a4)
 +	case ps5NewKevent:
-+		return ps5Kevent(call, a1, a2, a3, a4, a5, a6)
-+
++		return ps5Kevent(call, a1, unsafe.Pointer(a2), a3, unsafe.Pointer(a4), a5, (*Timespec)(unsafe.Pointer(a6)))
 +	case ps5NewGetrandom:
-+		n, e := ps5Getrandom(unsafe.Slice((*byte)(unsafe.Pointer(a1)), int(a2)))
-+		if e != 0 {
-+			return ps5Result(e)
-+		}
-+		return uintptr(n), 0, 0
++		return ps5Getrandom((*byte)(unsafe.Pointer(a1)), a2)
 +	}
++	return ^uintptr(0), 0, ENOSYS
++}
 +
-+	return ps5Result(ENOSYS)
++//go:noinline
++func ps5Socket(call ps5Call, domain, typ, proto uintptr) (r1, r2 uintptr, err Errno) {
++	flags := typ & (ps5SockCloexec | ps5SockNonblock)
++	r1, r2, err = call(ps5SysSocket, domain, typ&^flags, proto, 0, 0, 0)
++	if err == 0 {
++		ps5SetFdFlags(r1, flags&ps5SockCloexec != 0, flags&ps5SockNonblock != 0)
++	}
++	return
++}
++
++//go:noinline
++func ps5Socketpair(call ps5Call, domain, typ, proto uintptr, fds *[2]int32) (r1, r2 uintptr, err Errno) {
++	flags := typ & (ps5SockCloexec | ps5SockNonblock)
++	r1, r2, err = call(ps5SysSocketpair, domain, typ&^flags, proto, uintptr(unsafe.Pointer(fds)), 0, 0)
++	if err == 0 && flags != 0 {
++		ps5SetFdFlags(uintptr(fds[0]), flags&ps5SockCloexec != 0, flags&ps5SockNonblock != 0)
++		ps5SetFdFlags(uintptr(fds[1]), flags&ps5SockCloexec != 0, flags&ps5SockNonblock != 0)
++	}
++	return
++}
++
++//go:noinline
++func ps5Accept4(call ps5Call, fd uintptr, addr, addrlen unsafe.Pointer, flags uintptr) (r1, r2 uintptr, err Errno) {
++	r1, r2, err = call(ps5SysAccept, fd, uintptr(addr), uintptr(addrlen), 0, 0, 0)
++	if err == 0 {
++		ps5SetFdFlags(r1, flags&ps5SockCloexec != 0, flags&ps5SockNonblock != 0)
++	}
++	return
++}
++
++//go:noinline
++func ps5Pipe2(call ps5Call, fds *[2]int32, flags uintptr) (r1, r2 uintptr, err Errno) {
++	// pipe returns the two descriptors in the result registers.
++	r1, r2, err = call(ps5SysPipe, 0, 0, 0, 0, 0, 0)
++	if err != 0 {
++		return
++	}
++	fds[0], fds[1] = int32(r1), int32(r2)
++	ps5SetFdFlags(r1, flags&O_CLOEXEC != 0, flags&O_NONBLOCK != 0)
++	ps5SetFdFlags(r2, flags&O_CLOEXEC != 0, flags&O_NONBLOCK != 0)
++	return 0, 0, 0
++}
++
++//go:noinline
++func ps5Ppoll(call ps5Call, fds unsafe.Pointer, nfds uintptr, ts *Timespec) (r1, r2 uintptr, err Errno) {
++	timeout := -1
++	if ts != nil {
++		timeout = int(ts.Sec*1000 + (ts.Nsec+999999)/1000000)
++	}
++	return call(ps5SysPoll, uintptr(fds), nfds, uintptr(timeout), 0, 0, 0)
++}
++
++//go:noinline
++func ps5Futimens(call ps5Call, fd uintptr, times *[2]Timespec) (r1, r2 uintptr, err Errno) {
++	tv, omit, e := ps5Timevals(times, func(st *ps5Stat) Errno {
++		_, _, e := rawSysDirect(ps5SysFstat, fd, uintptr(unsafe.Pointer(st)), 0)
++		return e
++	})
++	if e != 0 || omit {
++		return ps5Result(e)
++	}
++	r1, r2, err = call(ps5SysFutimes, fd, uintptr(unsafe.Pointer(tv)), 0, 0, 0, 0)
++	runtime.KeepAlive(tv)
++	return
++}
++
++//go:noinline
++func ps5Utimensat(call ps5Call, dirfd uintptr, path unsafe.Pointer, times *[2]Timespec, flags uintptr) (r1, r2 uintptr, err Errno) {
++	tv, omit, e := ps5Timevals(times, func(st *ps5Stat) Errno {
++		_, _, e := rawSysDirect6(ps5SysFstatat, dirfd, uintptr(path), uintptr(unsafe.Pointer(st)), flags&ps5AtNofollow, 0, 0)
++		return e
++	})
++	if e != 0 || omit {
++		return ps5Result(e)
++	}
++	switch {
++	case flags&ps5AtNofollow != 0:
++		r1, r2, err = call(ps5SysLutimes, uintptr(path), uintptr(unsafe.Pointer(tv)), 0, 0, 0, 0)
++	case int32(dirfd) == ps5AtFdcwd:
++		r1, r2, err = call(ps5SysUtimes, uintptr(path), uintptr(unsafe.Pointer(tv)), 0, 0, 0, 0)
++	default:
++		r1, r2, err = call(ps5SysFutimesat, dirfd, uintptr(path), uintptr(unsafe.Pointer(tv)), 0, 0, 0)
++	}
++	runtime.KeepAlive(tv)
++	return
++}
++
++//go:noinline
++func ps5Fdatasync(call ps5Call, fd uintptr) (r1, r2 uintptr, err Errno) {
++	return call(ps5SysFsync, fd, 0, 0, 0, 0, 0)
++}
++
++//go:noinline
++func ps5Fstat(call ps5Call, fd uintptr, out *Stat_t) (r1, r2 uintptr, err Errno) {
++	var st ps5Stat
++	r1, r2, err = call(ps5SysFstat, fd, uintptr(unsafe.Pointer(&st)), 0, 0, 0, 0)
++	if err == 0 {
++		st.convert(out)
++	}
++	return
++}
++
++//go:noinline
++func ps5Fstatat(call ps5Call, dirfd uintptr, path unsafe.Pointer, out *Stat_t, flags uintptr) (r1, r2 uintptr, err Errno) {
++	var st ps5Stat
++	r1, r2, err = call(ps5SysFstatat, dirfd, uintptr(path), uintptr(unsafe.Pointer(&st)), flags, 0, 0)
++	if err == 0 {
++		st.convert(out)
++	}
++	return
++}
++
++//go:noinline
++func ps5StatfsPath(call ps5Call, path unsafe.Pointer, out *Statfs_t) (r1, r2 uintptr, err Errno) {
++	var st ps5Statfs
++	r1, r2, err = call(ps5SysStatfs, uintptr(path), uintptr(unsafe.Pointer(&st)), 0, 0, 0, 0)
++	if err == 0 {
++		st.convert(out)
++	}
++	return
++}
++
++//go:noinline
++func ps5Fstatfs(call ps5Call, fd uintptr, out *Statfs_t) (r1, r2 uintptr, err Errno) {
++	var st ps5Statfs
++	r1, r2, err = call(ps5SysFstatfs, fd, uintptr(unsafe.Pointer(&st)), 0, 0, 0, 0)
++	if err == 0 {
++		st.convert(out)
++	}
++	return
++}
++
++//go:noinline
++func ps5Mknodat(call ps5Call, dirfd uintptr, path unsafe.Pointer, mode, dev uintptr) (r1, r2 uintptr, err Errno) {
++	return call(ps5SysMknodat, dirfd, uintptr(path), mode, dev, 0, 0)
 +}
 +
 +func ps5Result(e Errno) (r1, r2 uintptr, err Errno) {
@@ -662,11 +725,10 @@ index 0000000..c369a88
 +// [2]Timeval that futimes/utimes take. UTIME_NOW and UTIME_OMIT are resolved
 +// here; stat is called only when a current timestamp has to be kept. omit
 +// reports that both times are UTIME_OMIT, in which case there is nothing to do.
-+func ps5Timevals(times uintptr, stat func(*ps5Stat) Errno) (tv *[2]Timeval, omit bool, err Errno) {
-+	if times == 0 {
++func ps5Timevals(ts *[2]Timespec, stat func(*ps5Stat) Errno) (tv *[2]Timeval, omit bool, err Errno) {
++	if ts == nil {
 +		return nil, false, 0
 +	}
-+	ts := (*[2]Timespec)(unsafe.Pointer(times))
 +	if ts[0].Nsec == ps5UtimeOmit && ts[1].Nsec == ps5UtimeOmit {
 +		return nil, true, 0
 +	}
@@ -722,7 +784,16 @@ index 0000000..c369a88
 +	ps5Dirs  map[uintptr]*ps5DirState
 +)
 +
-+func ps5Getdirentries(call ps5Call, fd uintptr, buf []byte, basep *int64) (int, Errno) {
++//go:noinline
++func ps5Getdirentries(call ps5Call, fd uintptr, p *byte, size uintptr, basep *int64) (r1, r2 uintptr, err Errno) {
++	n, e := ps5ReadDir(call, fd, unsafe.Slice(p, int(size)), basep)
++	if e != 0 {
++		return ps5Result(e)
++	}
++	return uintptr(n), 0, 0
++}
++
++func ps5ReadDir(call ps5Call, fd uintptr, buf []byte, basep *int64) (int, Errno) {
 +	cur, _, e := rawSysDirect(ps5SysLseek, fd, 0, 1 /* SEEK_CUR */)
 +	if e != 0 {
 +		return 0, e
@@ -829,7 +900,9 @@ index 0000000..c369a88
 +
 +// ps5Kevent implements the FreeBSD 12 kevent, whose events carry four extra
 +// words, with the older call.
-+func ps5Kevent(call ps5Call, kq, changes, nchanges, events, nevents, timeout uintptr) (r1, r2 uintptr, err Errno) {
++//
++//go:noinline
++func ps5Kevent(call ps5Call, kq uintptr, changes unsafe.Pointer, nchanges uintptr, events unsafe.Pointer, nevents uintptr, timeout *Timespec) (r1, r2 uintptr, err Errno) {
 +	type newKevent struct {
 +		Kevent_t
 +		Ext [4]uint64
@@ -837,7 +910,7 @@ index 0000000..c369a88
 +	var oldChanges, oldEvents []Kevent_t
 +	var pc, pe unsafe.Pointer
 +	if nchanges > 0 {
-+		in := unsafe.Slice((*newKevent)(unsafe.Pointer(changes)), int(nchanges))
++		in := unsafe.Slice((*newKevent)(changes), int(nchanges))
 +		oldChanges = make([]Kevent_t, len(in))
 +		for i := range in {
 +			oldChanges[i] = in[i].Kevent_t
@@ -848,10 +921,10 @@ index 0000000..c369a88
 +		oldEvents = make([]Kevent_t, int(nevents))
 +		pe = unsafe.Pointer(&oldEvents[0])
 +	}
-+	r1, r2, err = call(ps5SysKevent, kq, uintptr(pc), nchanges, uintptr(pe), nevents, timeout)
++	r1, r2, err = call(ps5SysKevent, kq, uintptr(pc), nchanges, uintptr(pe), nevents, uintptr(unsafe.Pointer(timeout)))
 +	runtime.KeepAlive(oldChanges)
 +	if err == 0 && nevents > 0 {
-+		out := unsafe.Slice((*newKevent)(unsafe.Pointer(events)), int(nevents))
++		out := unsafe.Slice((*newKevent)(events), int(nevents))
 +		for i := 0; i < int(r1) && i < len(out); i++ {
 +			out[i] = newKevent{Kevent_t: oldEvents[i]}
 +		}
@@ -861,7 +934,10 @@ index 0000000..c369a88
 +
 +// ps5Getrandom fills buf from the kernel's kern.arandom sysctl, which hands
 +// out at most 256 bytes per call.
-+func ps5Getrandom(buf []byte) (int, Errno) {
++//
++//go:noinline
++func ps5Getrandom(p *byte, size uintptr) (r1, r2 uintptr, err Errno) {
++	buf := unsafe.Slice(p, int(size))
 +	mib := [2]_C_int{1 /* CTL_KERN */, 37 /* KERN_ARND */}
 +	for done := 0; done < len(buf); {
 +		n := uintptr(len(buf) - done)
@@ -870,14 +946,14 @@ index 0000000..c369a88
 +		}
 +		_, _, e := rawSysDirect6(ps5SysSysctl, uintptr(unsafe.Pointer(&mib[0])), 2, uintptr(unsafe.Pointer(&buf[done])), uintptr(unsafe.Pointer(&n)), 0, 0)
 +		if e != 0 {
-+			return done, e
++			return ps5Result(e)
 +		}
 +		if n == 0 {
-+			return done, EIO
++			return ps5Result(EIO)
 +		}
 +		done += int(n)
 +	}
-+	return len(buf), 0
++	return size, 0, 0
 +}
 diff --git a/src/internal/routebsd/interface_freebsd.go b/src/internal/routebsd/interface_freebsd.go
 index 7e10554..71f00ec 100644
