@@ -1,7 +1,9 @@
 # Building
 
-The build scripts are PowerShell and were written on Windows 11. Nothing is
-installed system-wide; everything lives in the repository folder.
+The build scripts are provided in PowerShell (written on Windows 11) and bash
+(for macOS and Linux). Nothing is installed system-wide unless you point the
+bash scripts at an existing SDK or LLVM installation; everything can live in
+the repository folder.
 
 ## Layout the scripts expect
 
@@ -57,6 +59,51 @@ These folders are not in the repository.
 
 `-HomeIcon` also builds `appicon\` into `out\appicon.elf` and embeds it in
 the launcher.
+
+## Building on macOS and Linux
+
+`tools/env.sh`, `tools/build-payload.sh` and `tools/ps5send.sh` mirror the
+PowerShell scripts.
+
+1. **LLVM (20 or newer).** On macOS with Homebrew, install both `llvm` and
+   `lld` (`brew install llvm lld`; `env.sh` picks them up automatically). On
+   Linux, install `clang` and `lld`, or unpack LLVM into `toolchain/llvm/`.
+   Set `CLANG` or `LLVM_CONFIG` to override.
+
+2. **ps5-payload-sdk.** Unpack a release into `toolchain/ps5-payload-sdk`, or
+   build from source (`make DESTDIR=... install`) and set `PS5_PAYLOAD_SDK`
+   (required for firmwares added after the latest SDK release, such as
+   14.23–14.42).
+
+3. **Go.** Download the `go1.27.1` tarball for your host OS/architecture from
+   [go.dev](https://go.dev/dl/), unpack it into `goroot/`, apply the patch and
+   rebuild `cmd/go` and `cmd/link`:
+
+   ```sh
+   mkdir goroot && tar -xzf go1.27.1.<os>-<arch>.tar.gz -C goroot --strip-components=1
+   (cd goroot && git apply -p1 ../patches/go1.27.1-ps5.patch)
+   cp goroot/bin/go goroot/bin/go-bootstrap
+   GOROOT="$PWD/goroot" GOTOOLCHAIN=local ./goroot/bin/go-bootstrap install cmd/go cmd/link
+   rm -f goroot/bin/go-bootstrap
+   ```
+
+   Set `PS5_GOROOT` if your patched Go tree lives outside the repository.
+
+4. **Build and send:**
+
+   ```sh
+   # C launcher + Go program + home screen icon helper -> out/tailscale.elf
+   ./tools/build-payload.sh --go-dir tsd --name tailscale --version 0.7.6 --home-icon
+
+   # Omit --home-icon to skip embedding the home screen icon helper.
+   PS5_HOST=192.168.1.50 ./tools/ps5send.sh out/tailscale.elf
+   ```
+
+   Unit tests run on the host with the patched Go tree:
+
+   ```sh
+   (cd tsd && GOROOT="$PWD/../goroot" GOTOOLCHAIN=local ../goroot/bin/go test ./...)
+   ```
 
 ## Making a release
 
